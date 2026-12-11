@@ -507,6 +507,10 @@ cast_precision_loss = "allow"
 # it the Flatpak can't reach the session bus on Ubuntu 22.04 and 24.04, Debian 12 or RHEL 8 to 10.
 # See third_party/README.md.
 zbus = { path = "third_party/zbus" }
+# TEMPORARY (drop once a lamco-pipewire release has RawFrameData::cursor): the
+# direct-channel cursor-only updates the COSMIC cursor session needs, backported
+# onto 0.10.3. Upstream change: lamco-wayland feat/direct-channel-cursor.
+lamco-pipewire = { git = "https://github.com/sigman78/lamco-wayland", rev = "215cdb2e8f4053adc406f5746f7ef38273282146" }
 # Local development overrides (uncomment to use in-tree versions)
 # lamco-video = { path = "/home/greg/lamco-workspaces/lamco-wayland/crates/lamco-video" }
 # lamco-portal = { path = "/home/greg/lamco-workspaces/lamco-wayland/crates/lamco-portal" }
