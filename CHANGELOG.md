@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   whenever its window gains focus) was ignored, so a lock toggled while the client wasn't focused,
   or set before connecting, left the desktop's Caps/Num Lock the other way round: letters came out
   inverted and Shift with them. The server now taps the lock key once where the desktop differs.
+- **Shift (and Ctrl, Alt) no longer stick after being held.** Windows auto-repeats a held key,
+  Shift included, and each repeat was injected as another press. The virtual keyboard's xkb state
+  counts presses of a modifier, so one release left it held and everything after came out shifted.
+  Client auto-repeats aren't injected now; the focused application repeats held keys itself, as it
+  does for a local keyboard.
 
 ## [1.4.6] - 2026-11-29
 
