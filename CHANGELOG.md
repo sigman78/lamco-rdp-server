@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cursor mode is still unknown; that was taken as "can't paint" and the fallback is permanent, so
   the client drew its own pointer on top of the painted one (two pointers, e.g. on COSMIC with
   `prefer_no_dialog = true`). The decision now waits until the capture reports its mode.
+- **Caps Lock and Num Lock follow the client.** The client's Synchronize PDU (sent on connect and
+  whenever its window gains focus) was ignored, so a lock toggled while the client wasn't focused,
+  or set before connecting, left the desktop's Caps/Num Lock the other way round: letters came out
+  inverted and Shift with them. The server now taps the lock key once where the desktop differs.
 
 ## [1.4.6] - 2026-11-29
 
