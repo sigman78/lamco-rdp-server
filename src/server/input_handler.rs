@@ -883,6 +883,15 @@ impl LamcoInputHandler {
                 if let crate::input::KeyboardEvent::KeyDown { keycode, .. } = kbd_event {
                     note_lock_key_down(keycode);
                 }
+                // A client auto-repeat of a key that is already down isn't injected.
+                // The focused Wayland client repeats held keys itself, and a second
+                // press of a held modifier is counted by the virtual keyboard's xkb
+                // state (xkb_state_update_key), so after eight repeats of Shift one
+                // release leaves Shift held: "sticky Shift".
+                if let crate::input::KeyboardEvent::KeyRepeat { keycode, .. } = kbd_event {
+                    trace!("Dropping client auto-repeat for evdev {keycode}");
+                    return Ok(());
+                }
                 let keycode = match kbd_event {
                     crate::input::KeyboardEvent::KeyDown { keycode, .. }
                     | crate::input::KeyboardEvent::KeyRepeat { keycode, .. } => keycode,
