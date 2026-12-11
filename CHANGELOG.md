@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`cursor.mode = "painted"` no longer falls back to a metadata pointer at start.** The pointer
+  policy was decided on the first frame, before the desktop session existed, when the capture's
+  cursor mode is still unknown; that was taken as "can't paint" and the fallback is permanent, so
+  the client drew its own pointer on top of the painted one (two pointers, e.g. on COSMIC with
+  `prefer_no_dialog = true`). The decision now waits until the capture reports its mode.
+
 ## [1.4.6] - 2026-11-29
 
 This release makes the server safe to leave running: Sign-in is on by default, the server

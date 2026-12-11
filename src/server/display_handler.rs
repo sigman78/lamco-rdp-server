@@ -7461,6 +7461,12 @@ impl LamcoDisplayHandler {
             .await
             .as_ref()
             .and_then(super::input_handler::LamcoInputHandler::capture_cursor_mode);
+        // Until the desktop session exists, the capture's cursor mode is unknown
+        // (None). Falling back from painted is permanent (fall_back_from_painted
+        // rewrites the configured mode), so decide only once the capture says.
+        if capture.is_none() {
+            return;
+        }
         let mut strategy = self.cursor_strategy.lock().await;
         match strategy.mode() {
             crate::cursor::CursorMode::Hidden => {}
