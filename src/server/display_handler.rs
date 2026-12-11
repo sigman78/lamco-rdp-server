@@ -2926,6 +2926,29 @@ impl LamcoDisplayHandler {
             .is_some_and(|at| at.elapsed() < CLIENT_POINTER_QUIET)
     }
 
+    /// Whether `position` (RDP desktop coordinates) is only the compositor's
+    /// echo of where the client itself last put the pointer. Sending it back
+    /// would warp the client's cursor there: with a desktop smaller than a
+    /// full-screen client, a pointer moved out into the letterbox (where the
+    /// client stops sending moves) snapped back to the desktop's edge once the
+    /// client had been quiet for `CLIENT_POINTER_QUIET`.
+    async fn echoes_client_pointer(&self, position: (i32, i32)) -> bool {
+        const TOLERANCE: i32 = 2; // coordinate transform round trip
+        let guard = self.input_handler.read().await;
+        let Some(handler) = guard.as_ref() else {
+            return false;
+        };
+        handler
+            .last_client_position
+            .lock()
+            .ok()
+            .and_then(|pos| *pos)
+            .is_some_and(|(x, y)| {
+                (position.0 - i32::from(x)).abs() <= TOLERANCE
+                    && (position.1 - i32::from(y)).abs() <= TOLERANCE
+            })
+    }
+
     /// Periodically re-emit `PointerPosition` at the cursor strategy's
     /// predicted position, so Predictive mode keeps advancing between raw
     /// cursor samples rather than only moving when a fresh compositor frame
@@ -7652,6 +7675,7 @@ impl LamcoDisplayHandler {
             && render_x <= i32::from(u16::MAX)
             && render_y <= i32::from(u16::MAX)
             && !self.client_driving_pointer().await
+            && !self.echoes_client_pointer((render_x, render_y)).await
             && strategy.position_changed((render_x as u16, render_y as u16))
         {
             let position = ironrdp_pdu::pointer::PointerPositionAttribute {

@@ -488,6 +488,12 @@ pub struct LamcoInputHandler {
     /// handler holds back PointerPosition while this is recent: the client
     /// already draws that cursor itself, and a late echo drags it back.
     pub last_client_pointer: Arc<std::sync::Mutex<Option<Instant>>>,
+
+    /// Where the client last put its pointer (an absolute move, in RDP
+    /// desktop coordinates). A compositor-reported position at this spot is
+    /// only the echo of the client's own input, at any age, so the display
+    /// handler doesn't send it back as a PointerPosition.
+    pub last_client_position: Arc<std::sync::Mutex<Option<(u16, u16)>>>,
 }
 
 impl LamcoInputHandler {
@@ -751,6 +757,7 @@ impl LamcoInputHandler {
             primary_stream_id,
             input_tx,
             last_client_pointer: Arc::new(std::sync::Mutex::new(None)),
+            last_client_position: Arc::new(std::sync::Mutex::new(None)),
         })
     }
 
@@ -1376,6 +1383,11 @@ impl RdpServerInputHandler for LamcoInputHandler {
         if let Ok(mut at) = self.last_client_pointer.lock() {
             *at = Some(Instant::now());
         }
+        if let IronMouseEvent::Move { x, y } = &event
+            && let Ok(mut pos) = self.last_client_position.lock()
+        {
+            *pos = Some((*x, *y));
+        }
         // Position events (Move/RelMove) are coalesce-safe: if the channel
         // is full the dropped event will be effectively replaced by the
         // next arriving position. Buttons and scrolls cannot be dropped
@@ -1406,6 +1418,7 @@ impl Clone for LamcoInputHandler {
             primary_stream_id: Arc::clone(&self.primary_stream_id),
             input_tx: self.input_tx.clone(),
             last_client_pointer: Arc::clone(&self.last_client_pointer),
+            last_client_position: Arc::clone(&self.last_client_position),
         }
     }
 }
