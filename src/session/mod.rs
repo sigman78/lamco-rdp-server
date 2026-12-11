@@ -96,6 +96,9 @@ pub mod strategies {
     #[cfg(feature = "portal-generic")]
     pub mod uinput_pointer;
 
+    #[cfg(all(feature = "portal-generic", feature = "wayland"))]
+    pub mod cosmic_cursor;
+
     #[cfg(feature = "libei")]
     pub mod libei;
 

@@ -144,18 +144,6 @@ impl SessionStrategySelector {
         self
     }
 
-    /// portal-generic captures with the pointer drawn in or left out; it has no metadata.
-    #[cfg_attr(
-        not(feature = "portal-generic"),
-        expect(
-            dead_code,
-            reason = "only the portal-generic strategy paints the pointer in"
-        )
-    )]
-    fn paint_cursor(&self) -> bool {
-        self.capture_cursor != crate::session::strategy::CursorMode::Hidden
-    }
-
     pub fn with_capture_pacing_fps(mut self, fps: u32) -> Self {
         self.capture_pacing_fps = Some(fps);
         self
@@ -186,7 +174,7 @@ impl SessionStrategySelector {
             info!("   Compositor: {}", caps.compositor);
             return Some(Box::new(
                 PortalGenericStrategy::new(self.capture_pacing_fps)
-                    .with_paint_cursor(self.paint_cursor()),
+                    .with_capture_cursor(self.capture_cursor),
             ));
         }
         info!(
@@ -390,7 +378,7 @@ impl SessionStrategySelector {
 
                 return Ok(Box::new(
                     PortalGenericStrategy::new(self.capture_pacing_fps)
-                        .with_paint_cursor(self.paint_cursor()),
+                        .with_capture_cursor(self.capture_cursor),
                 ));
             } else {
                 warn!(

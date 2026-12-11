@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **COSMIC: the client draws the pointer, with its shapes.** With `cursor.mode = "metadata"` the
+  portal-generic capture now reads the compositor's `ext-image-copy-capture` pointer cursor
+  session and sends the pointer's image to the client, which draws it locally as against Windows:
+  The pointer no longer trails the mouse at the frame rate, and resize, text and link shapes
+  follow. Before, COSMIC offered a pointer painted into the picture or none.
+
 ### Fixed
 
 - **`cursor.mode = "painted"` no longer falls back to a metadata pointer at start.** The pointer
