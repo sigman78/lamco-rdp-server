@@ -29,6 +29,7 @@ impl LateSession {
 
     /// Give the handle its session; from now on every call goes to it.
     pub fn attach(&self, session: Arc<dyn SessionHandle>) {
+        crate::server::reset_injected_locks();
         *self.inner.write() = Some(session);
     }
 
@@ -39,6 +40,7 @@ impl LateSession {
     /// Take the session back, as before the first attach: The desktop session is being let go,
     /// and a connection meanwhile must not start input on it.
     pub fn detach(&self) -> Option<Arc<dyn SessionHandle>> {
+        crate::server::reset_injected_locks();
         self.inner.write().take()
     }
 

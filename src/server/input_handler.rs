@@ -96,6 +96,56 @@ use crate::input::{
 /// AINPUT wheel values are RDP wheel units scaled by this (16.16 fixed point).
 const AINPUT_WHEEL_SCALE: i32 = 0x10000;
 
+/// The lock state the injected keyboard has, as far as this server has driven it
+/// (`LOCK_CAPS`, `LOCK_NUM`). The virtual keyboard keeps its own xkb state, which
+/// starts unlocked with each desktop session and outlives a client connection, so
+/// this lives as long as the session: [`reset_injected_locks`] is called when one
+/// is attached or let go. The client's Synchronize PDU is reconciled against it.
+static INJECTED_LOCKS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+const LOCK_CAPS: u8 = 1;
+const LOCK_NUM: u8 = 2;
+/// evdev `KEY_CAPSLOCK` / `KEY_NUMLOCK`.
+const EVDEV_CAPSLOCK: u32 = 58;
+const EVDEV_NUMLOCK: u32 = 69;
+
+/// The lock bits a Synchronize PDU asks for.
+fn wanted_locks(flags: ironrdp_pdu::input::fast_path::SynchronizeFlags) -> u8 {
+    use ironrdp_pdu::input::fast_path::SynchronizeFlags;
+    let mut wanted = 0;
+    if flags.contains(SynchronizeFlags::CAPS_LOCK) {
+        wanted |= LOCK_CAPS;
+    }
+    if flags.contains(SynchronizeFlags::NUM_LOCK) {
+        wanted |= LOCK_NUM;
+    }
+    wanted
+}
+
+/// The lock keys to tap once each so that `current` becomes `wanted`, with the
+/// lock bit each tap flips.
+fn lock_taps(wanted: u8, current: u8) -> Vec<(u8, u32)> {
+    [(LOCK_CAPS, EVDEV_CAPSLOCK), (LOCK_NUM, EVDEV_NUMLOCK)]
+        .into_iter()
+        .filter(|(bit, _)| (wanted ^ current) & bit != 0)
+        .collect()
+}
+
+/// A desktop session was attached or let go: its virtual keyboard, and the lock
+/// state with it, start afresh.
+pub(crate) fn reset_injected_locks() {
+    INJECTED_LOCKS.store(0, std::sync::atomic::Ordering::Release);
+}
+
+/// A lock key went down through the injected keyboard: its lock bit flips.
+fn note_lock_key_down(keycode: u32) {
+    let bit = match keycode {
+        EVDEV_CAPSLOCK => LOCK_CAPS,
+        EVDEV_NUMLOCK => LOCK_NUM,
+        _ => return,
+    };
+    INJECTED_LOCKS.fetch_xor(bit, std::sync::atomic::Ordering::AcqRel);
+}
+
 /// Map a Unicode code point to an evdev keycode and whether Shift is needed.
 /// Covers printable ASCII (0x20-0x7E) on US QWERTY layout.
 fn unicode_to_evdev(cp: u16) -> Option<(u32, bool)> {
@@ -830,6 +880,9 @@ impl LamcoInputHandler {
 
                 let kbd_event = keyboard.handle_key_down(code as u16, extended, false)?;
 
+                if let crate::input::KeyboardEvent::KeyDown { keycode, .. } = kbd_event {
+                    note_lock_key_down(keycode);
+                }
                 let keycode = match kbd_event {
                     crate::input::KeyboardEvent::KeyDown { keycode, .. }
                     | crate::input::KeyboardEvent::KeyRepeat { keycode, .. } => keycode,
@@ -966,10 +1019,24 @@ impl LamcoInputHandler {
 
             IronKeyboardEvent::Synchronize(flags) => {
                 trace!("Keyboard synchronize: {:?}", flags);
-                // Update toggle key states based on sync flags
-                // The flags tell us the client's current Caps/Num/Scroll lock states
-                // We should sync our local state but portal doesn't have direct sync API
-                // This is handled implicitly when keys are pressed
+                // The client sends its lock state on connect and whenever its window
+                // gains focus. Bring the injected keyboard's Caps and Num Lock in line
+                // with one tap of each lock key that differs; otherwise a lock toggled
+                // while the client wasn't focused (or set before connecting) inverts
+                // letters, and Shift with them, for the rest of the session.
+                let current = INJECTED_LOCKS.load(std::sync::atomic::Ordering::Acquire);
+                for (bit, key) in lock_taps(wanted_locks(flags), current) {
+                    debug!("Keyboard synchronize: tapping evdev {key} to match the client");
+                    session_handle
+                        .notify_keyboard_keycode(key as i32, true)
+                        .await
+                        .map_err(input_injection_err)?;
+                    session_handle
+                        .notify_keyboard_keycode(key as i32, false)
+                        .await
+                        .map_err(input_injection_err)?;
+                    INJECTED_LOCKS.fetch_xor(bit, std::sync::atomic::Ordering::AcqRel);
+                }
             }
         }
 
@@ -1679,5 +1746,35 @@ mod tests {
                 char::from(cp as u8)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod lock_sync_tests {
+    use super::{EVDEV_CAPSLOCK, EVDEV_NUMLOCK, LOCK_CAPS, LOCK_NUM, lock_taps, wanted_locks};
+    use ironrdp_pdu::input::fast_path::SynchronizeFlags;
+
+    #[test]
+    fn synchronize_flags_map_to_lock_bits() {
+        assert_eq!(wanted_locks(SynchronizeFlags::empty()), 0);
+        assert_eq!(wanted_locks(SynchronizeFlags::CAPS_LOCK), LOCK_CAPS);
+        assert_eq!(
+            wanted_locks(SynchronizeFlags::CAPS_LOCK | SynchronizeFlags::NUM_LOCK),
+            LOCK_CAPS | LOCK_NUM
+        );
+        // Scroll Lock has no xkb lock to follow.
+        assert_eq!(wanted_locks(SynchronizeFlags::SCROLL_LOCK), 0);
+    }
+
+    #[test]
+    fn lock_taps_only_for_differing_locks() {
+        assert!(lock_taps(0, 0).is_empty());
+        assert!(lock_taps(LOCK_CAPS | LOCK_NUM, LOCK_CAPS | LOCK_NUM).is_empty());
+        assert_eq!(lock_taps(LOCK_CAPS, 0), vec![(LOCK_CAPS, EVDEV_CAPSLOCK)]);
+        assert_eq!(lock_taps(0, LOCK_NUM), vec![(LOCK_NUM, EVDEV_NUMLOCK)]);
+        assert_eq!(
+            lock_taps(LOCK_NUM, LOCK_CAPS),
+            vec![(LOCK_CAPS, EVDEV_CAPSLOCK), (LOCK_NUM, EVDEV_NUMLOCK)]
+        );
     }
 }

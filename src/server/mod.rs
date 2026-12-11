@@ -73,6 +73,7 @@ mod frame_drops;
 mod gfx_factory;
 mod graphics_drain;
 mod input_handler;
+pub(crate) use input_handler::reset_injected_locks;
 mod monitor_presentation;
 #[expect(dead_code, reason = "WIP: not yet integrated into the server pipeline")]
 mod multiplexer_loop;
