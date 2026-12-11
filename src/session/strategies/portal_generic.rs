@@ -101,24 +101,35 @@ pub struct PortalGenericStrategy {
     /// `WaylandConnection::set_min_frame_interval`. `None` leaves the
     /// portal-generic crate's capture loop unpaced (its default).
     target_fps: Option<u32>,
-    /// Whether the compositor paints the pointer into the frames. This path has no
-    /// cursor metadata, so painting is the only way the client sees a pointer;
-    /// `[cursor] mode = "hidden"` turns it off.
-    paint_cursor: bool,
+    /// How the pointer reaches the client: painted into the frames (Embedded), left
+    /// out (Hidden), or left out of the frames and sent as shapes from a compositor
+    /// cursor session (Metadata, see `cosmic_cursor`).
+    capture_cursor: crate::session::strategy::CursorMode,
 }
 
 impl PortalGenericStrategy {
     pub fn new(target_fps: Option<u32>) -> Self {
         Self {
             target_fps,
-            paint_cursor: true,
+            capture_cursor: crate::session::strategy::CursorMode::Embedded,
         }
     }
 
     /// Paint the pointer into the frames (the default) or leave it out.
     #[must_use]
     pub fn with_paint_cursor(mut self, paint: bool) -> Self {
-        self.paint_cursor = paint;
+        self.capture_cursor = if paint {
+            crate::session::strategy::CursorMode::Embedded
+        } else {
+            crate::session::strategy::CursorMode::Hidden
+        };
+        self
+    }
+
+    /// Take the capture's cursor mode as configured (`CursorMode::from_settings`).
+    #[must_use]
+    pub fn with_capture_cursor(mut self, mode: crate::session::strategy::CursorMode) -> Self {
+        self.capture_cursor = mode;
         self
     }
 
@@ -226,11 +237,7 @@ impl SessionStrategy for PortalGenericStrategy {
         info!("portal-generic: Creating session with embedded portal backend");
 
         let target_fps = self.target_fps;
-        let cursor_mode = if self.paint_cursor {
-            crate::session::strategy::CursorMode::Embedded
-        } else {
-            crate::session::strategy::CursorMode::Hidden
-        };
+        let cursor_mode = self.capture_cursor;
 
         // All Wayland and PipeWire setup is synchronous; run on blocking thread
         let (handle, wayland_stop) = tokio::task::spawn_blocking(move || -> Result<_> {
@@ -462,6 +469,8 @@ impl SessionStrategy for PortalGenericStrategy {
                 cursor_mode,
                 repaint_tx,
                 captured_outputs,
+                #[cfg(all(feature = "portal-generic", feature = "wayland"))]
+                cursor_threads: std::sync::Mutex::new(Vec::new()),
             };
 
             Ok((handle, wayland_stop))
@@ -847,6 +856,9 @@ pub struct PortalGenericSessionHandle {
     repaint_tx: std::sync::mpsc::Sender<xdg_desktop_portal_generic::wayland::CaptureCommand>,
     /// The wl_output global names of the captured outputs (the capture sources' ids).
     captured_outputs: Vec<u32>,
+    /// Compositor cursor sessions feeding pointer shapes (metadata cursor only).
+    #[cfg(all(feature = "portal-generic", feature = "wayland"))]
+    cursor_threads: std::sync::Mutex<Vec<super::cosmic_cursor::CosmicCursorHandle>>,
 }
 
 /// The backend's table from each stream to the output it shows, built from the
@@ -961,6 +973,30 @@ impl SessionHandle for PortalGenericSessionHandle {
 
         // Bridge RawFrame (portal crate) -> RawFrameData (pipewire crate)
         let (tx, rx) = std::sync::mpsc::sync_channel(256);
+
+        // With a metadata cursor the frames carry no pointer: a compositor cursor
+        // session per captured output sends its shapes instead. A new channel
+        // (a reopened capture) gets new sessions; the old ones stop as dropped.
+        #[cfg(all(feature = "portal-generic", feature = "wayland"))]
+        if self.cursor_mode == crate::session::strategy::CursorMode::Metadata {
+            let streams = self
+                .streams
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let fresh: Vec<_> = streams
+                .iter()
+                .enumerate()
+                .filter_map(|(i, stream)| {
+                    let output = self.captured_outputs.get(i).copied();
+                    super::cosmic_cursor::spawn(tx.clone(), output, stream.node_id)
+                })
+                .collect();
+            *self
+                .cursor_threads
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = fresh;
+        }
         if let Err(e) = std::thread::Builder::new()
             .name("raw-frame-bridge".into())
             .spawn(move || {
@@ -1007,6 +1043,7 @@ impl SessionHandle for PortalGenericSessionHandle {
                         stride: Some(raw.stride),
                         format,
                         monitor_index: Some(raw.node_id),
+                        cursor: None,
                     };
                     if tx.send(converted).is_err() {
                         break;
