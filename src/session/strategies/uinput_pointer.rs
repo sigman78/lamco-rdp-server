@@ -119,10 +119,15 @@ impl UinputPointer {
     }
 
     /// Scroll by one wheel detent per non-zero axis (sign = direction).
+    ///
+    /// `dx`/`dy` use the Wayland/portal convention the rest of the input path
+    /// speaks (positive `dy` = scroll down). evdev's `REL_WHEEL` is the other
+    /// way round (positive = wheel forward = scroll up), so the vertical sign
+    /// flips here; `REL_HWHEEL` (positive = right) already matches.
     pub fn scroll(&mut self, dx: f64, dy: f64) -> Result<()> {
         let mut events = Vec::new();
         if dy.abs() > f64::EPSILON {
-            let v = if dy > 0.0 { 1 } else { -1 };
+            let v = if dy > 0.0 { -1 } else { 1 };
             events.push(InputEvent::new_now(
                 EV_REL,
                 RelativeAxisCode::REL_WHEEL.0,
